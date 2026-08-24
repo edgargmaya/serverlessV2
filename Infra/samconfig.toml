@@ -1,0 +1,18 @@
+version = 0.1
+
+[default.global.parameters]
+stack_name = "serverless-saludo-v2"
+region = "us-east-1"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+resolve_s3 = true
+stack_name = "serverless-saludo-v2"
+s3_prefix = "serverless-saludo-v2"
+parameter_overrides = "LambdaArchitecture=\"x86_64\""
+image_repositories = []

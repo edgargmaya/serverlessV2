@@ -1,0 +1,31 @@
+{
+  "version": "2.0",
+  "routeKey": "GET /saludo",
+  "rawPath": "/saludo",
+  "rawQueryString": "usuario=Edgar",
+  "headers": {
+    "accept": "application/json"
+  },
+  "queryStringParameters": {
+    "usuario": "Edgar"
+  },
+  "requestContext": {
+    "accountId": "123456789012",
+    "apiId": "api-id",
+    "domainName": "localhost",
+    "domainPrefix": "localhost",
+    "http": {
+      "method": "GET",
+      "path": "/saludo",
+      "protocol": "HTTP/1.1",
+      "sourceIp": "127.0.0.1",
+      "userAgent": "sam-local"
+    },
+    "requestId": "id",
+    "routeKey": "GET /saludo",
+    "stage": "$default",
+    "time": "16/Aug/2026:00:00:00 +0000",
+    "timeEpoch": 1771286400000
+  },
+  "isBase64Encoded": false
+}

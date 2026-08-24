@@ -1,0 +1,30 @@
+{
+  "version": "2.0",
+  "routeKey": "POST /oauth/token",
+  "rawPath": "/oauth/token",
+  "rawQueryString": "",
+  "headers": {
+    "accept": "application/json",
+    "content-type": "application/json"
+  },
+  "requestContext": {
+    "accountId": "123456789012",
+    "apiId": "api-id",
+    "domainName": "localhost",
+    "domainPrefix": "localhost",
+    "http": {
+      "method": "POST",
+      "path": "/oauth/token",
+      "protocol": "HTTP/1.1",
+      "sourceIp": "127.0.0.1",
+      "userAgent": "sam-local"
+    },
+    "requestId": "id",
+    "routeKey": "POST /oauth/token",
+    "stage": "$default",
+    "time": "17/Aug/2026:00:00:00 +0000",
+    "timeEpoch": 1771286400000
+  },
+  "body": "{\"grant_type\":\"password\",\"client_id\":\"saludo-cli\",\"client_secret\":\"saludo-cli-secret\",\"username\":\"alice\",\"password\":\"alice123\"}",
+  "isBase64Encoded": false
+}

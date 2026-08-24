@@ -1,0 +1,269 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: HTTP API + Lambda Fastify /saludo protegido por JWT (OAuth 2.0 Auth Server + Lambda Authorizer).
+
+Parameters:
+  LambdaArchitecture:
+    Type: String
+    Default: x86_64
+    AllowedValues:
+      - x86_64
+      - arm64
+    Description: CPU de la Lambda. sam local exige que coincida con el host (x86_64 en PCs Intel/AMD).
+  JwtIssuer:
+    Type: String
+    Default: urn:serverless:auth
+    Description: Claim iss de los access_token (estable entre local y AWS).
+  JwtAudience:
+    Type: String
+    Default: urn:serverless:saludo-api
+    Description: Claim aud / resource de la API /saludo.
+
+Globals:
+  Function:
+    Timeout: 10
+    MemorySize: 256
+    Runtime: nodejs22.x
+    Architectures:
+      - !Ref LambdaArchitecture
+
+Resources:
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      Auth:
+        DefaultAuthorizer: JwtLambdaAuthorizer
+        Authorizers:
+          JwtLambdaAuthorizer:
+            FunctionArn: !GetAtt AuthorizerFunction.Arn
+            AuthorizerPayloadFormatVersion: '2.0'
+            EnableSimpleResponses: true
+            Identity:
+              Headers:
+                - Authorization
+              ReauthorizeEvery: 30
+
+  AuthorizerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../Authorizer
+      Handler: handler.handler
+      Description: Valida Bearer JWT RS256 (iss + aud) para el HTTP API
+      MemorySize: 128
+      Timeout: 5
+      Environment:
+        Variables:
+          JWT_ISSUER: !Ref JwtIssuer
+          JWT_AUDIENCE: !Ref JwtAudience
+    Metadata:
+      BuildMethod: makefile
+
+  AuthorizerFunctionPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AuthorizerFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*'
+
+  AuthServerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../Authorizer
+      Handler: handler.handler
+      Description: OAuth 2.0 token endpoint + JWKS
+      Environment:
+        Variables:
+          JWT_ISSUER: !Ref JwtIssuer
+          JWT_AUDIENCE: !Ref JwtAudience
+      Events:
+        Token:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /oauth/token
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        Jwks:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /jwks
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        Discovery:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /.well-known/oauth-authorization-server
+            Method: GET
+            Auth:
+              Authorizer: NONE
+    Metadata:
+      BuildMethod: makefile
+
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.50.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-vpc'
+
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.50.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-private-a'
+
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.50.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-private-b'
+
+  LambdaSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Egress Lambda to Redis and VPC DNS
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - IpProtocol: udp
+          FromPort: 53
+          ToPort: 53
+          CidrIp: 10.50.0.0/16
+          Description: VPC DNS
+        - IpProtocol: tcp
+          FromPort: 53
+          ToPort: 53
+          CidrIp: 10.50.0.0/16
+          Description: VPC DNS TCP
+        - IpProtocol: tcp
+          FromPort: 6379
+          ToPort: 6379
+          CidrIp: 10.50.0.0/16
+          Description: Redis
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-lambda'
+
+  RedisSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Redis solo desde Lambda
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 6379
+          ToPort: 6379
+          SourceSecurityGroupId: !Ref LambdaSg
+          Description: Redis from Lambda
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-redis'
+
+  RedisAuth:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: AUTH token ElastiCache (sin puntuación)
+      GenerateSecretString:
+        ExcludePunctuation: true
+        PasswordLength: 32
+
+  RedisSubnetGroup:
+    Type: AWS::ElastiCache::SubnetGroup
+    Properties:
+      Description: Subnets privadas para Redis
+      SubnetIds:
+        - !Ref SubnetA
+        - !Ref SubnetB
+
+  Redis:
+    Type: AWS::ElastiCache::ReplicationGroup
+    Properties:
+      ReplicationGroupId: !Sub '${AWS::StackName}-rl'
+      ReplicationGroupDescription: Store compartido de rate-limit (no Redis Cluster mode)
+      Engine: redis
+      EngineVersion: '7.1'
+      CacheNodeType: cache.t4g.micro
+      NumCacheClusters: 1
+      AutomaticFailoverEnabled: false
+      Port: 6379
+      CacheParameterGroupName: default.redis7
+      CacheSubnetGroupName: !Ref RedisSubnetGroup
+      SecurityGroupIds:
+        - !Ref RedisSg
+      AtRestEncryptionEnabled: true
+      TransitEncryptionEnabled: true
+      AuthToken: !Sub '{{resolve:secretsmanager:${RedisAuth}:SecretString}}'
+
+  GreetingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../Lambda
+      Handler: handler.handler
+      Description: Fastify greeting API (GET/POST /saludo)
+      Timeout: 15
+      Policies:
+        - VPCAccessPolicy: {}
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref LambdaSg
+        SubnetIds:
+          - !Ref SubnetA
+          - !Ref SubnetB
+      Environment:
+        Variables:
+          JWT_ISSUER: !Ref JwtIssuer
+          JWT_AUDIENCE: !Ref JwtAudience
+          REDIS_HOST: !GetAtt Redis.PrimaryEndPoint.Address
+          REDIS_PORT: !GetAtt Redis.PrimaryEndPoint.Port
+          REDIS_PASSWORD: !Sub '{{resolve:secretsmanager:${RedisAuth}:SecretString}}'
+          REDIS_TLS: 'true'
+      Events:
+        GetSaludo:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /saludo
+            Method: GET
+        PostSaludo:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /saludo
+            Method: POST
+    Metadata:
+      BuildMethod: makefile
+
+Outputs:
+  ApiUrl:
+    Description: URL base del HTTP API (stage $default, sin prefijo)
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+  SaludoUrl:
+    Description: URL protegida de /saludo (requiere Authorization Bearer)
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/saludo'
+  TokenUrl:
+    Description: Endpoint OAuth 2.0 (público)
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/oauth/token'
+  JwksUrl:
+    Description: JWKS público (RS256)
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/jwks'
+  RedisEndpoint:
+    Description: Endpoint primario de ElastiCache (rate-limit compartido)
+    Value: !GetAtt Redis.PrimaryEndPoint.Address

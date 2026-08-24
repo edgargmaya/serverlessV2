@@ -1,0 +1,5 @@
+node_modules
+dist
+keys/*.jwk.json
+*.log
+.DS_Store

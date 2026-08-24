@@ -1,0 +1,7 @@
+# Settings de pnpm 11: viven aquí, no en package.json.
+# allowBuilds: el postinstall de esbuild descarga el binario nativo.
+allowBuilds:
+  esbuild: true
+# pnpm 11 bloquea paquetes recién publicados; 0.1.0 salió hoy.
+minimumReleaseAgeExclude:
+  - '@edgargmaya/fastify-layer@0.1.0'
